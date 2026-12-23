@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>محاكي الفشل</title>
+<style>
+:root{--bg:#0c0f14;--card:#141923;--line:rgba(255,255,255,.08);--ink:#f3f6fa;--mute:#9aa4b2;--hot:#ff5a4e}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+textarea,input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+button.go{background:linear-gradient(135deg,#ff5a4e,#ff7a45);border-color:transparent;color:#1a0b0a;font-weight:700;width:100%;margin-top:10px}
+button:disabled{opacity:.5}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<style>
+h1{font-size:26px;line-height:1.5}
+textarea{width:100%;box-sizing:border-box;min-height:120px}
+#tags{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}
+#tags button{grid-column:span 2;padding:7px 4px}
+#tags button:nth-child(n+4){grid-column:span 3}
+@media (max-width:600px){textarea{resize:none}}
+summary{cursor:pointer;color:var(--mute);margin-top:10px}
+.sub{text-align:center;margin:4px 0}
+#tags button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}
+.note{color:var(--mute);font-size:13px}
+#err{color:var(--hot)}
+.ctx{width:100%;box-sizing:border-box;margin-top:8px}
+</style>
+<section id="home">
+<h1>اكتب فكرتك، وسنريك كيف تنهار قبل أن تبدأ</h1>
+<textarea id="idea" maxlength="600" placeholder="مثلاً: أريد فتح محل قهوة مختصة في حومتي..."></textarea>
+<div id="tags"></div>
+<details>
+<summary>أضف سياقاً لتشديد المحاكمة (اختياري)</summary>
+<input class="ctx" id="city" maxlength="60" placeholder="المدينة أو السوق (اختياري)" aria-label="المدينة أو السوق">
+<input class="ctx" id="budget" maxlength="60" placeholder="الميزانية التقريبية (اختياري)" aria-label="الميزانية">
+<input class="ctx" id="aud" maxlength="80" placeholder="الجمهور المستهدف (اختياري)" aria-label="الجمهور">
+</details>
+<button class="go" id="start">ابدأ المحاكمة</button>
+<p class="note sub">بدون تسجيل</p>
+<p id="err" role="alert"></p>
+<details id="past" hidden><summary>محاكماتك السابقة (على هذا الجهاز)</summary><div id="hist"></div>
+<button class="sec" id="wipe">امسح السجل</button></details>
+<p class="note">لا تكتب أسماء أو معلومات خاصة. فكرتك تُرسل إلى Google Gemini وقد تُستعمل لتحسين خدماتها. الحكم رأي ذكاء اصطناعي وليس توقعاً مضموناً.</p>
+</section>
+<style>#wait{text-align:center;padding-top:80px;font-size:20px}</style>
+<section id="wait" hidden><p id="step" aria-live="polite"></p></section>
+<style>
+#score{font-size:72px;font-weight:800;text-align:center;line-height:1.2}
+#vt,#flaw{text-align:center}
+#flaw{font-size:19px;font-weight:700}
+.p{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:8px 0}
+.p b{display:block;color:var(--mute)}
+.p.r1{border-inline-start:5px solid #38bdf8}.p.r2{border-inline-start:5px solid #fb7185}.p.r3{border-inline-start:5px solid #34d399}
+.sec{width:100%;margin-top:10px;background:rgba(255,255,255,.04);color:var(--mute)}
+#ruling div{margin-top:6px}
+#save.go{background:#6366f1;color:#fff}
+</style>
+<section id="result" hidden>
+<h2 id="vt"></h2>
+<div id="score"></div>
+<p id="flaw"></p>
+<div class="p r1"><b>🔍 المتشكّك</b><span id="skeptic"></span></div>
+<div class="p r2"><b>😠 المستخدم الغاضب</b><span id="victim"></span></div>
+<div class="p r3"><b>🛠️ المصلح</b><span id="fixer"></span></div>
+<div class="p"><b>اختبار خلال 48 ساعة</b><span id="test"></span></div>
+<div class="p"><b>جولة الدفاع (مرة واحدة)</b>
+<textarea id="reply" rows="2" style="min-height:0" maxlength="180" aria-label="دفاعك" placeholder="رد بجملة على المتشكّك أو المستخدم الغاضب"></textarea>
+<p class="note" id="count" dir="ltr" style="text-align:right"></p>
+<button class="go" id="defend">دافع عن فكرتك</button>
+<div id="ruling" aria-live="polite"></div></div>
+<p class="note" id="hint"></p>
+<button class="sec" id="retry">أعد المحاكمة بعد التعديل</button>
+<button class="go" id="save" hidden>⬇ حمّل البطاقة كصورة</button>
+<button class="sec" id="again">اختبر فكرة أخرى</button>
+<p class="note" id="msg"></p>
+</section>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const KEYS=['verdict_title','fatal_flaw','skeptic','victim','fixer','test'];
+let tag='مشروع',res=null,timer=null;
+const color=n=>n>60?'#34d399':n>=30?'#fbbf24':'#ff4d4d';
+function show(id){for(const x of['home','wait','result'])$(x).hidden=x!==id}
+['مشروع','برمجة','قرار شخصي','شراء','دراسة'].forEach(t=>{const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',t===tag);b.onclick=()=>{tag=t;for(const c of $('tags').children)c.setAttribute('aria-pressed',c===b)};$('tags').append(b)});
+async function ask(type,data){
+ const r=await fetch('/api/ai',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type,data})});
+ if(!r.ok)throw{code:r.status===429?'rate_limited':'bad'};
+ return r.json();
+}
+$('save').hidden=false;
+function load(){try{const a=JSON.parse(localStorage.premortem||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}}
+function history(){
+ const a=load();$('past').hidden=!a.length;$('hist').textContent='';
+ for(const h of a){const b=document.createElement('button');b.className='sec';
+  b.textContent=(h.first!==h.survival_score?h.first+'% ← '+h.survival_score+'%':h.survival_score+'%')+' · '+String(h.idea).slice(0,40);
+  b.onclick=()=>{res={...h};render()};$('hist').append(b)}
+}
+function keep(){
+ res.id??=Date.now();res.first??=res.survival_score;
+ try{localStorage.premortem=JSON.stringify([res,...load().filter(h=>h.id!==res.id)].slice(0,5))}catch(e){}
+ history();
+}
+function render(){
+ for(const k of KEYS)$(k==='verdict_title'?'vt':k==='fatal_flaw'?'flaw':k).textContent=res[k];
+ $('score').textContent=res.survival_score+'%';$('score').style.color=color(res.survival_score);
+ $('msg').textContent='';
+ $('ruling').textContent='';
+ for(const t of [].concat(res.ruling||[])){const d=document.createElement('div');d.textContent=t;$('ruling').append(d)}
+ $('hint').textContent=Object.values(res.ctx||{}).every(v=>v)?'':'أضف المدينة والميزانية والجمهور في المحاكمة القادمة لرفع الدقة (اختياري).';$('reply').value=res.reply||'';count();
+ $('reply').disabled=$('defend').disabled=!!res.ruling;
+ show('result');
+}
+$('start').onclick=async()=>{
+ const idea=$('idea').value.trim();$('err').textContent='';
+ if(idea.length<10){$('err').textContent='اكتب فكرتك بتفصيل أكثر.';return}
+ $('start').disabled=true;show('wait');
+ const steps=['المتشكّك يبحث عن الثغرات...','المستخدم الغاضب يقرأ فكرتك...','المصلح يجهّز خطة الإنقاذ...'];let i=0;
+ $('step').textContent=steps[0];timer=setInterval(()=>$('step').textContent=steps[++i%3],1500);
+ try{
+  const ctx={city:$('city').value,budget:$('budget').value,audience:$('aud').value};
+  const r=await ask('trial',{tag,idea,...ctx});
+  const n=Number(r?.survival_score);
+  if(!Number.isFinite(n))throw{code:'bad'};
+  if(n<0){show('home');$('err').textContent=String(r.fixer||'تحدث الآن مع شخص تثق به.')}
+  else{res={survival_score:Math.min(100,Math.round(n)),idea,tag,ctx};for(const k of KEYS)res[k]=String(r[k]||'—');keep();render()}
+ }catch(e){
+  show('home');
+  $('err').textContent=e?.code==='rate_limited'?'الضغط كبير الآن. حاول بعد قليل.':'تعذرت المحاكمة. حاول مرة أخرى.';
+ }
+ clearInterval(timer);$('start').disabled=false;
+};
+const count=()=>$('count').textContent=$('reply').value.length+' / 180';
+$('reply').oninput=count;
+$('defend').onclick=async()=>{
+ const reply=$('reply').value.trim(),cur=res;
+ if(reply.length<5){$('ruling').textContent='اكتب دفاعك أولاً.';return}
+ $('defend').disabled=true;$('ruling').textContent='المحكمة تتداول...';
+ try{
+  const r=await ask('defense',{idea:cur.idea,score:cur.survival_score,skeptic:cur.skeptic,victim:cur.victim,defense:reply});
+  const n=Number(r?.score);if(!Number.isFinite(n))throw 0;
+  if(res!==cur)return;
+  const old=cur.survival_score;cur.survival_score=Math.max(0,Math.min(100,Math.round(n)));
+  cur.reply=reply;cur.ruling=[`من ${old}% إلى ${cur.survival_score}%`,'✅ ما نجح: '+String(r.worked||'لا شيء واضح'),'⚠️ ما بقي مكشوفاً: '+String(r.open||'غير محدد'),'📌 الخلاصة: '+String(r.summary||'راجع النسبة')];
+  keep();render();
+ }catch(e){if(res===cur){$('ruling').textContent='تعذر الرد. حاول مرة أخرى.';$('defend').disabled=false}}
+};
+$('retry').onclick=()=>{res=null;show('home')};
+const num=v=>v!==''&&v!=null&&Number.isFinite(Number(v));
+function card(){
+ const c=document.createElement('canvas');c.width=1080;c.height=1920;const x=c.getContext('2d');
+ x.fillStyle='#0c0f14';x.fillRect(0,0,1080,1920);x.textAlign='center';x.direction='rtl';
+ const text=(t,y,size,col)=>{x.font=`bold ${size}px system-ui,sans-serif`;x.fillStyle=col;let line='';for(const w of t.split(/\s+/)){if(line&&x.measureText(line+' '+w).width>940){x.fillText(line,540,y);y+=size*1.5;line=w}else line=line?line+' '+w:w}x.fillText(line,540,y);return y+size*1.5};
+ text('محاكي الفشل',220,52,'#9aa4b2');
+ let y=text(res.verdict_title,440,72,'#f3f6fa');
+ text(res.survival_score+'%',y+320,260,color(res.survival_score));
+ text(res.fatal_flaw,y+580,52,'#f3f6fa');
+ text('جرّب تهزم هذه النسبة بفكرتك',1760,46,'#ff5a4e');
+ x.direction='ltr';text(location.host,1830,30,'#9aa4b2');
+ return c;
+}
+$('save').onclick=()=>card().toBlob(b=>{const l=document.createElement('a');l.href=URL.createObjectURL(b);l.download='premortem.png';l.click();$('msg').textContent='إذا لم تُحفظ الصورة، خذ لقطة شاشة.'},'image/png');
+$('again').onclick=()=>{res=null;$('idea').value='';for(const i of['city','budget','aud'])$(i).value='';show('home')};
+function boot(d){if(d?.idea)$('idea').value=d.idea;if(d?.res){res=d.res;render()}}
+$('wipe').onclick=()=>{try{localStorage.removeItem('premortem')}catch(e){}history()};
+history();
+window.claude?.hot?.snapshot(()=>({idea:$('idea').value,res}));
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
